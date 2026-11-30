@@ -18,6 +18,7 @@ recruitment/
 │   ├── filters.py                 # M1, M3 and M4 thresholds, runs under sea ice
 │   ├── pre_release.py             # Before release: sea ice at spawning, M3 temperatures, from the release cells
 │   ├── classify.py                # Diagnostics along the trajectory, outcome from the diagnostics
+│   ├── no_transport.py            # The same for a larva held in its release cell (no-transport control)
 │   ├── inputs.py                  # Checks of the inputs of one cohort
 │   ├── chlorophyll.py             # Pass 2: chlorophyll along the trajectories, two products
 │   ├── sea_ice.py                 # Sea-ice at spawning, advance detection, censoring
@@ -195,6 +196,23 @@ Both tests passed on 25 November 2026. Coverage, over the 2,100,265,336 release 
 
 Every file records the commit that produced it (`code_commit`, `code_version`); the extraction stops if the code is modified, untracked or not pushed.
 
+### No-transport control
+
+The release-cell files hold everything a larva would experience if it stayed where it was released: the daily sea ice of its cell and the daily temperature of every level. `krico_recruitment/no_transport.py` reads those series and passes them through `classify.trajectory_diagnostics` in place of a trajectory, so the held larva is classified by the rules of the dataset, at the baseline or under any variant:
+
+```python
+from datetime import date
+from krico_recruitment import classify, io, no_transport, pre_release
+static = pre_release.open_static("glorys12_release_cells_1994.nc")
+series = no_transport.Series(static)
+d, coordinates = io.read_diagnostics("data_v3.0_glorys12/1993_11_15.nc")
+level = no_transport.levels(static, d["release_depth"])
+held, missing = no_transport.diagnostics(series, date(1993, 11, 15), d["release_cell"], level)
+code = classify.outcome({**d, **held}, **coordinates)       # the outcome without transport
+```
+
+The diagnostics of the 24 days before release (M1, M3) are those of the pass 1 file: they are read at the release cell and do not depend on transport. Without `level`, the larva develops with the mean temperature of the upper 250 m of its cell, as the larvae of Thorpe et al. (2019) do. A held larva never leaves the domain, and its sea floor is that of its cell. The control over the whole dataset, and its comparison with the classification of the trajectories, is in [krico-paper1](https://github.com/ogourgue/krico-paper1) (`S8_no_transport_control/`); it produces counts, not a per-particle file.
+
 ## Dataset v3.0.0: pass 1
 
 Pass 1 (`process_cohort.py`) reads one trajectory file and the release-cell file of its spawning year, and writes one file per cohort into `recruitment/data_v3.0_glorys12/`.
@@ -218,6 +236,11 @@ Pass 1 (`process_cohort.py`) reads one trajectory file and the release-cell file
   code = classify.outcome_at_opening(d, opening, 201, **coordinates)
   ```
   The advance stays each particle's own; only the day from which it may be detected changes. The stage is then read from `fiv_day` and the class of the recruit from `shelf2000_daily`, so the stage, the shelf/slope depth and the development rate must stay at their baseline. With the opening on 1 April the function gives back the stored `advance_day` and the stored outcome (checked on four cohorts of the dataset, 2,183,228 particles).
+- **A closing date of the advance detection** before the end of tracking is evaluated from the stored `advance_day`:
+  ```python
+  code = classify.outcome_at_closing(d, 150, **coordinates)   # advances after day 150 do not count
+  ```
+  A recruit or an M5 whose advance comes after the closing day is M6, as it would have been had tracking stopped there; nothing else changes. Every cohort is tracked for 200 days from its release, so the detection window lengthens through the season: a common closing date removes that difference by taking advances away from the late cohorts (Text S2 of the paper). A closing day at or beyond the last tracked day gives back the stored outcome (checked on two cohorts of the dataset, 1,091,614 particles).
 - With M3 switched off, the classification is that of v2.0.0, particle for particle (`validate_pass1.py regression`).
 
 | Code | Outcome | v2.0.0 code |

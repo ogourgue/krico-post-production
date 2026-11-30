@@ -31,7 +31,8 @@ What the stored diagnostics can vary, one parameter at a time:
 The definition of the advance (0.15, 5 days, from 1 April) is baked into
 advance_day. Another opening day is evaluated by outcome_at_opening, from
 ice15_daily, fiv_day and shelf2000_daily, at the baseline stage, shelf/slope
-depth and rate.
+depth and rate. A closing day before the end of tracking is evaluated by
+outcome_at_closing, from advance_day.
 """
 
 from dataclasses import dataclass
@@ -352,6 +353,59 @@ def outcome_at_opening(d, opening_day, n_days, parameters=BASELINE,
                          "baseline stage, shelf/slope depth and rate: the "
                          "files store fiv_day and shelf2000_daily only")
     return outcome(at_opening(d, opening_day, n_days), p, **coordinates)
+
+
+def at_closing(d, closing_day):
+    """
+    The stored diagnostics d as they count when the advance detection
+    closes on closing_day instead of the end of tracking, in the form
+    outcome() expects.
+
+    An advance detected after closing_day is no advance. The particle was
+    tracked until that advance, so it is a particle tracked to the closing
+    day with no advance: its advance is removed, it is marked as tracked
+    to the end and as not rising, and outcome() then gives M6 where it
+    gave a recruit or M5. The censoring test, which needs the
+    concentration around the closing day, cannot be made again from the
+    file; censored particles are counted with M6 in the figures.
+
+    Nothing else changes: M1, M3 and M4 do not depend on the advance, and
+    a particle with no stored advance keeps its state at the end of
+    tracking. This is the truncation of Text S2 of the paper (a common
+    closing date for every cohort, whose detection window otherwise
+    lengthens through the season): it takes real advances away from the
+    late cohorts and does not give the early cohorts the advances they
+    would meet after their 200 days.
+
+    Parameters
+    ----------
+    d : dict of raw arrays (io.read_diagnostics)
+    closing_day : int
+        Last day index from release on which an advance still counts. A
+        value at or beyond the last tracked day changes nothing.
+    """
+    advance = np.asarray(d["advance_day"])
+    late = (advance != DAY_NONE) & (advance.astype(np.int64) > int(closing_day))
+    out = dict(d)
+    out["advance_day"] = np.where(late, DAY_NONE, advance).astype(np.uint8)
+    out["advance_dev"] = np.where(
+        late, development.DEV_MISSING, np.asarray(d["advance_dev"])
+    ).astype(np.uint16)
+    for name in ("advance_bathymetry", "advance_lon", "advance_lat"):
+        out[name] = np.where(late, np.nan, np.asarray(d[name])).astype(np.float32)
+    out["alive_at_end"] = np.where(
+        late, 1, np.asarray(d["alive_at_end"])).astype(np.int8)
+    out["sic_rising_at_end"] = np.where(
+        late, 0, np.asarray(d["sic_rising_at_end"])).astype(np.int8)
+    return out
+
+
+def outcome_at_closing(d, closing_day, parameters=BASELINE, **coordinates):
+    """
+    Outcome code of every particle with the advance detection closed on
+    closing_day (at_closing). Any parameter of outcome() may vary with it.
+    """
+    return outcome(at_closing(d, closing_day), parameters, **coordinates)
 
 
 def fate_day(d, code, last_valid):
