@@ -217,6 +217,26 @@ def find_april1_day_index(release_date, n_obs):
     return int(day_index)
 
 
+def find_opening_day_index(release_date, n_obs, month=4, day=1):
+    """
+    Day index of another opening date of the advance detection: the given
+    calendar day of the austral autumn that follows the release, chosen as
+    in find_april1_day_index (same calendar year for a release in January
+    to March, following year otherwise). With month=4, day=1 the result is
+    that of find_april1_day_index, which the classification uses.
+
+    Returns n_obs if the date falls outside the tracking window, including
+    a date before the release.
+    """
+    release_date = pd.Timestamp(release_date)
+    year = release_date.year if release_date.month <= 3 else release_date.year + 1
+    opening = pd.Timestamp(year=year, month=month, day=day)
+    day_index = (opening - release_date.normalize()).days
+    if day_index < 0 or day_index >= n_obs:
+        return n_obs
+    return int(day_index)
+
+
 def detect_sea_ice_advance(sic, april1_day):
     """
     Detect sea-ice advance event per particle.
@@ -269,6 +289,38 @@ def detect_sea_ice_advance(sic, april1_day):
     advance_day = np.where(any_qualifies, qualifies.argmax(axis=1), -1)
 
     return advance_day.astype(np.int64)
+
+
+def detect_advance_from_flags(above, opening_day):
+    """
+    The event of detect_sea_ice_advance, from the daily flag "sea ice above
+    ADVANCE_SIC_THRESHOLD" instead of the concentration: the first day
+    index (>= opening_day) that starts ADVANCE_MIN_CONSECUTIVE_DAYS
+    consecutive flagged days; -1 where there is none.
+
+    For the files of the dataset, which store the flag (ice15_daily) and
+    not the concentration. Several times faster than building a
+    concentration from the flag and calling detect_sea_ice_advance, and
+    equal to it (checked on random series and on the stored advance_day).
+
+    Parameters
+    ----------
+    above : ndarray of shape (n_particles, n_obs), bool or 0/1
+    opening_day : int
+    """
+    above = np.asarray(above).astype(bool, copy=False)
+    n_particles, n_obs = above.shape
+    k = ADVANCE_MIN_CONSECUTIVE_DAYS
+    if n_obs < k:
+        return np.full(n_particles, -1, dtype=np.int64)
+    width = n_obs - k + 1
+    qualifies = above[:, :width].copy()
+    for shift in range(1, k):
+        qualifies &= above[:, shift:shift + width]
+    if opening_day > 0:
+        qualifies[:, :opening_day] = False
+    return np.where(qualifies.any(axis=1), qualifies.argmax(axis=1),
+                    -1).astype(np.int64)
 
 
 def rising_at_end(sic, n_obs, last_valid):

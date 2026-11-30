@@ -211,6 +211,13 @@ Pass 1 (`process_cohort.py`) reads one trajectory file and the release-cell file
   d, coordinates = io.read_diagnostics("data_v3.0_glorys12/1993_11_15.nc")
   code = classify.outcome(d, classify.Parameters(m1_sic=0.70), **coordinates)
   ```
+- **Another opening date of the advance detection** is evaluated the same way, from the daily flags the files store:
+  ```python
+  from krico_recruitment import sea_ice
+  opening = sea_ice.find_opening_day_index("1993-11-15", 201, month=3, day=15)
+  code = classify.outcome_at_opening(d, opening, 201, **coordinates)
+  ```
+  The advance stays each particle's own; only the day from which it may be detected changes. The stage is then read from `fiv_day` and the class of the recruit from `shelf2000_daily`, so the stage, the shelf/slope depth and the development rate must stay at their baseline. With the opening on 1 April the function gives back the stored `advance_day` and the stored outcome (checked on four cohorts of the dataset, 2,183,228 particles).
 - With M3 switched off, the classification is that of v2.0.0, particle for particle (`validate_pass1.py regression`).
 
 | Code | Outcome | v2.0.0 code |

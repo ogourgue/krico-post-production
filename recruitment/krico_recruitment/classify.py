@@ -29,8 +29,9 @@ What the stored diagnostics can vary, one parameter at a time:
     rate              any factor from 0.633, with m4_sic and m4_days at
                       their baseline (see development.apply_rate)
 The definition of the advance (0.15, 5 days, from 1 April) is baked into
-advance_day; ice15_daily and shelf2000_daily allow another definition to
-be evaluated outside this function.
+advance_day. Another opening day is evaluated by outcome_at_opening, from
+ice15_daily, fiv_day and shelf2000_daily, at the baseline stage, shelf/slope
+depth and rate.
 """
 
 from dataclasses import dataclass
@@ -276,6 +277,81 @@ def outcome(d, parameters=BASELINE, **coordinates):
         raise RuntimeError(f"{int((count != 1).sum())} particles are not in "
                            "exactly one outcome; error in the rules")
     return code
+
+
+def at_opening(d, opening_day, n_days):
+    """
+    The stored diagnostics d as they would be with the sea-ice advance
+    detected from another opening day, in the form outcome() expects.
+
+    The advance stays each particle's own: the first run of consecutive
+    days above the stored threshold, found on the stored daily flag
+    ice15_daily (sea_ice.detect_advance_from_flags, the event of the
+    classification). Only the day from which a run may start changes.
+
+    What the files store at the advance exists for the baseline advance
+    only, so three diagnostics are replaced by what is stored for every
+    day, and they answer one question each:
+      advance_dev         the start of furcilia IV where fiv_day is on or
+                          before the new advance, 0 elsewhere: valid for
+                          the stage test at furcilia IV and rate 1 only;
+      advance_bathymetry  0 where shelf2000_daily is set on the new advance
+                          day, infinite elsewhere: valid for the 2000 m
+                          limit only;
+      advance_lon, advance_lat   missing: no position is stored for
+                          another day.
+    Use outcome_at_opening, which refuses the parameters these stand-ins
+    cannot answer.
+
+    Parameters
+    ----------
+    d : dict of raw arrays (io.read_diagnostics)
+    opening_day : int
+        Day index from release from which the advance may be detected
+        (sea_ice.find_opening_day_index).
+    n_days : int
+        Daily values per trajectory (attribute n_days of ice15_daily).
+    """
+    ice = np.unpackbits(np.asarray(d["ice15_daily"]), axis=1)[:, :n_days]
+    advance = sea_ice.detect_advance_from_flags(ice, opening_day)
+    has_advance = advance != -1
+    rows = np.arange(advance.size)
+    safe = np.where(has_advance, advance, 0)
+
+    fiv_day = np.asarray(d["fiv_day"]).astype(np.int64)
+    reached = has_advance & (fiv_day != DAY_NONE) & (fiv_day <= advance)
+    byte = np.asarray(d["shelf2000_daily"])[rows, safe // 8]
+    on_shelf = has_advance & (((byte >> (7 - safe % 8)) & 1) == 1)
+
+    out = dict(d)
+    out["advance_day"] = _day(advance, -1)
+    out["advance_dev"] = np.where(
+        has_advance,
+        np.where(reached, development.FIV_INDEX * development.DEV_SCALE, 0),
+        development.DEV_MISSING).astype(np.uint16)
+    out["advance_bathymetry"] = np.where(
+        has_advance, np.where(on_shelf, 0.0, np.inf), np.nan).astype(np.float32)
+    missing = np.full(advance.shape, np.nan, dtype=np.float32)
+    out["advance_lon"] = missing
+    out["advance_lat"] = missing.copy()
+    return out
+
+
+def outcome_at_opening(d, opening_day, n_days, parameters=BASELINE,
+                       **coordinates):
+    """
+    Outcome code of every particle with the advance detected from another
+    opening day (at_opening). The parameters of M1, M3 and M4 may vary;
+    the stage, the shelf/slope depth and the rate must be at their
+    baseline, the only values the stored daily diagnostics can answer.
+    """
+    p = parameters
+    if (p.stage != development.FIV_INDEX or p.shelf_depth != SHELF_DEPTH
+            or p.rate != 1.0):
+        raise ValueError("another opening day can only be combined with the "
+                         "baseline stage, shelf/slope depth and rate: the "
+                         "files store fiv_day and shelf2000_daily only")
+    return outcome(at_opening(d, opening_day, n_days), p, **coordinates)
 
 
 def fate_day(d, code, last_valid):
